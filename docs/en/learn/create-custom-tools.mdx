@@ -53,6 +53,41 @@ def my_simple_tool(question: str) -> str:
     return "Tool output"
 ```
 
+### Returning Files from a Tool
+
+A tool can return a `crewai_files` file reference (or `(text, [files])`)
+instead of a plain string. The executor accumulates the returned files into
+its dynamic-files store and attaches them to subsequent LLM calls just like
+they had been supplied via `input_files` at kickoff time. Use this to avoid
+front-loading every possibly-relevant file when only some of them are needed
+for the task.
+
+```python Code
+from crewai.tools import BaseTool
+from crewai.tools.tool_types import ToolResult
+from crewai_files import PDFFile
+
+class LookupPolicyDoc(BaseTool):
+    name: str = "lookup_policy_doc"
+    description: str = "Fetch the policy PDF for a given policy_id."
+
+    def _run(self, policy_id: str) -> ToolResult:
+        path = my_lookup(policy_id)  # returns a path on disk
+        return ToolResult(
+            result=f"Loaded policy {policy_id}",
+            files=[PDFFile(source=path)],
+        )
+```
+
+Equivalent shapes also work and are auto-normalized:
+
+* return a `FileInput` directly — `return PDFFile(source=path)`
+* return a list — `return [PDFFile(source=p1), PDFFile(source=p2)]`
+* return a 2-tuple — `return ("Loaded policy", [PDFFile(source=path)])`
+
+Files surfaced this way require the `crewai_files` extra (installed by default
+with `crewai`).
+
 ### Defining a Cache Function for the Tool
 
 To optimize tool performance with caching, define custom caching strategies using the `cache_function` attribute.

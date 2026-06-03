@@ -24,6 +24,7 @@ from crewai.events.types.tool_usage_events import (
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
+from crewai.tools.tool_types import ToolResult
 from crewai.utilities.agent_utils import (
     get_tool_names,
     render_text_description_and_args,
@@ -106,6 +107,7 @@ class ToolUsage:
         self.action = action
         self.function_calling_llm = function_calling_llm
         self.fingerprint_context = fingerprint_context or {}
+        self._last_tool_files: list[Any] = []
 
         if (
             self.function_calling_llm
@@ -682,9 +684,12 @@ class ToolUsage:
     def _format_result(self, result: Any) -> str:
         if self.task:
             self.task.used_tools += 1
+        normalized = ToolResult.from_raw(result)
+        self._last_tool_files = list(normalized.files)
+        text = normalized.result
         if self._should_remember_format():
-            result = self._remember_format(result=result)
-        return str(result)
+            text = self._remember_format(result=text)
+        return text
 
     def _should_remember_format(self) -> bool:
         if self.task:

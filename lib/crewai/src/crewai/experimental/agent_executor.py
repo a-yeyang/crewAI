@@ -71,6 +71,7 @@ from crewai.hooks.types import (
 )
 from crewai.tools.base_tool import BaseTool
 from crewai.tools.structured_tool import CrewStructuredTool
+from crewai.tools.tool_types import file_display_name
 from crewai.utilities.agent_utils import (
     _llm_stop_words_applied,
     check_native_tool_support,
@@ -153,6 +154,14 @@ class AgentExecutorState(BaseModel):
     execution_log: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Audit trail for debugging (NOT used for LLM calls)",
+    )
+    dynamic_files: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Files surfaced by tools mid-execution (``ToolResult.files``). "
+            "Accumulated across the run and merged into subsequent user-message "
+            "``files`` payloads so they reach the LLM like ``input_files``."
+        ),
     )
 
 
@@ -1526,6 +1535,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "role": "user",
             "content": reasoning_prompt,
         }
+        if tool_result.files:
+            newly_added = self._register_tool_files(
+                tool_result.files, tool_name=action.tool
+            )
+            if newly_added:
+                reasoning_message_post["files"] = newly_added
         self.state.messages.append(reasoning_message_post)
 
         return "tool_completed"
@@ -3006,6 +3021,42 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if msg.get("role") == "user":
                 msg["files"] = files
                 break
+
+    def _register_tool_files(
+        self, files: list[Any], *, tool_name: str
+    ) -> dict[str, Any]:
+        """Register files produced by a tool into the dynamic-files store.
+
+        Generates collision-free dict keys based on each file's display name
+        (falling back to ``"<tool_name>_file"``), records them on
+        ``state.dynamic_files``, and returns the dict of newly registered
+        files for the caller to attach to a message ``files`` payload.
+
+        Args:
+            files: Files surfaced via ``ToolResult.files``.
+            tool_name: Name of the tool that produced the files (used as the
+                key fallback when a file has no usable filename).
+
+        Returns:
+            Dict of ``{key: file}`` for the newly registered files. Empty if
+            ``files`` was empty.
+        """
+        if not files:
+            return {}
+
+        newly_added: dict[str, Any] = {}
+        for f in files:
+            display = file_display_name(f).rsplit(".", 1)[0]
+            base = display or f"{tool_name}_file"
+            key = base
+            counter = 1
+            while key in self.state.dynamic_files or key in newly_added:
+                key = f"{base}_{counter}"
+                counter += 1
+            newly_added[key] = f
+
+        self.state.dynamic_files.update(newly_added)
+        return newly_added
 
     async def _ainject_files_from_inputs(self, inputs: dict[str, Any]) -> None:
         """Async inject files into the last user message."""
